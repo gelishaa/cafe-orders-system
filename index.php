@@ -15,6 +15,12 @@ const STATUS_LABELS = [
     'paid' => 'Оплачено',
 ];
 
+const STATUS_FLOW = [
+    'new' => 'preparing',
+    'preparing' => 'ready',
+    'ready' => 'served',
+];
+
 function e(mixed $v): string
 {
     return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
@@ -23,8 +29,62 @@ function e(mixed $v): string
 $pdo = db();
 $menu = $pdo->query('SELECT id, name, price FROM menu_items ORDER BY id')->fetchAll();
 $errors = [];
-$table = 1;
+$table = max(1, min(MAX_TABLE, (int) ($_GET['table'] ?? 1)));
 $quantities = [];
+
+$editId = (int) ($_GET['edit'] ?? $_POST['order_id'] ?? 0);
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'advance') {
+    $id = (int) ($_POST['order_id'] ?? 0);
+    $stmt = $pdo->prepare('SELECT status FROM orders WHERE id = ?');
+    $stmt->execute([$id]);
+    $current = $stmt->fetchColumn();
+    if ($current !== false && isset(STATUS_FLOW[$current])) {
+        $pdo->prepare('UPDATE orders SET status = ? WHERE id = ? AND status = ?')
+            ->execute([STATUS_FLOW[$current], $id, $current]);
+    }
+    header('Location: index.php');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay_table') {
+    $t = (int) ($_POST['table_number'] ?? 0);
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM orders WHERE table_number = ? AND status NOT IN ('served', 'paid')");
+    $stmt->execute([$t]);
+    if ((int) $stmt->fetchColumn() === 0) {
+        $stmt = $pdo->prepare("UPDATE orders SET status = 'paid' WHERE table_number = ? AND status = 'served'");
+        $stmt->execute([$t]);
+        if ($stmt->rowCount() > 0) {
+            header('Location: index.php?paid=' . $t);
+            exit;
+        }
+    }
+    header('Location: index.php?payfail=' . $t);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cancel') {
+    $stmt = $pdo->prepare("DELETE FROM orders WHERE id = ? AND status <> 'paid'");
+    $stmt->execute([(int) ($_POST['order_id'] ?? 0)]);
+    header('Location: index.php?cancelled=' . $stmt->rowCount());
+    exit;
+}
+
+if ($editId && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    $stmt = $pdo->prepare("SELECT table_number FROM orders WHERE id = ? AND status = 'new'");
+    $stmt->execute([$editId]);
+    $found = $stmt->fetchColumn();
+    if ($found === false) {
+        $editId = 0;
+    } else {
+        $table = (int) $found;
+        $stmt = $pdo->prepare('SELECT menu_item_id, quantity FROM order_items WHERE order_id = ?');
+        $stmt->execute([$editId]);
+        foreach ($stmt->fetchAll() as $row) {
+            $quantities[$row['menu_item_id']] = $row['quantity'];
+        }
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $table = (int) ($_POST['table_number'] ?? 0);
@@ -32,6 +92,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($table < 1 || $table > MAX_TABLE) {
         $errors[] = 'Номер столика має бути від 1 до ' . MAX_TABLE . '.';
+    }
+
+    if ($editId) {
+        $stmt = $pdo->prepare('SELECT status FROM orders WHERE id = ?');
+        $stmt->execute([$editId]);
+        $status = $stmt->fetchColumn();
+        if ($status !== 'new') {
+            $errors[] = 'Редагувати можна лише нове замовлення, яке ще не готується. Для додаткових страв створіть нове замовлення.';
+        }
     }
 
     $priceById = array_column($menu, 'price', 'id');
@@ -59,8 +128,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors) {
         $pdo->beginTransaction();
         try {
-            $pdo->prepare('INSERT INTO orders (table_number) VALUES (?)')->execute([$table]);
-            $orderId = (int) $pdo->lastInsertId();
+            if ($editId) {
+                $pdo->prepare('UPDATE orders SET table_number = ? WHERE id = ?')->execute([$table, $editId]);
+                $pdo->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$editId]);
+                $orderId = $editId;
+            } else {
+                $pdo->prepare('INSERT INTO orders (table_number) VALUES (?)')->execute([$table]);
+                $orderId = (int) $pdo->lastInsertId();
+            }
             $stmt = $pdo->prepare(
                 'INSERT INTO order_items (order_id, menu_item_id, quantity, price) VALUES (?, ?, ?, ?)'
             );
@@ -72,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->rollBack();
             throw $ex;
         }
-        header('Location: index.php?created=' . $orderId);
+        header('Location: index.php?' . ($editId ? 'updated=' : 'created=') . $orderId);
         exit;
     }
 }
@@ -88,7 +163,27 @@ $orders = $pdo->query("
     ORDER BY o.id DESC
 ")->fetchAll();
 
+$bills = $pdo->query("
+    SELECT o.table_number,
+           COUNT(DISTINCT o.id) AS orders_count,
+           SUM(oi.quantity * oi.price) AS total,
+           SUM(o.status <> 'served') AS not_served
+    FROM orders o
+    JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.status <> 'paid'
+    GROUP BY o.table_number
+    ORDER BY o.table_number
+")->fetchAll();
+$billMap = [];
+foreach ($bills as $b) {
+    $billMap[$b['table_number']] = (float) $b['total'];
+}
+$paidTable = isset($_GET['paid']) ? (int) $_GET['paid'] : null;
+$payFail = isset($_GET['payfail']) ? (int) $_GET['payfail'] : null;
+
 $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
+$updatedId = isset($_GET['updated']) ? (int) $_GET['updated'] : null;
+$cancelled = isset($_GET['cancelled']) ? (int) $_GET['cancelled'] : null;
 ?>
 <!DOCTYPE html>
 <html lang="uk">
@@ -135,6 +230,13 @@ $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
         .badge--ready { background: #12372a; color: var(--success); }
         .badge--served { background: #2a2540; color: #b9a6ff; }
         .badge--paid { background: #262b35; color: var(--muted); }
+        .link { color: var(--accent); margin-right: 8px; font-size: .9rem; }
+        td.actions { white-space: nowrap; }
+        .btn-small { padding: 4px 10px; font-size: .8rem; margin-top: 0; }
+        .btn-danger { background: var(--danger); }
+        .alert--warn { background: #2e2410; border-color: #6b5320; color: var(--accent); }
+        .bills { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+        .bill { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px; }
     </style>
 </head>
 <body>
@@ -144,16 +246,34 @@ $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
     <?php if ($createdId): ?>
         <div class="alert alert--ok">Замовлення №<?= e($createdId) ?> успішно створено.</div>
     <?php endif; ?>
+    <?php if ($updatedId): ?>
+        <div class="alert alert--ok">Замовлення №<?= e($updatedId) ?> оновлено.</div>
+    <?php endif; ?>
+    <?php if ($cancelled === 1): ?>
+        <div class="alert alert--ok">Замовлення скасовано.</div>
+    <?php elseif ($cancelled === 0): ?>
+        <div class="alert alert--err">Не вдалося скасувати: оплачене замовлення скасувати не можна.</div>
+    <?php endif; ?>
+    <?php if ($paidTable): ?>
+        <div class="alert alert--ok">Рахунок столика <?= e($paidTable) ?> оплачено.</div>
+    <?php endif; ?>
+    <?php if ($payFail): ?>
+        <div class="alert alert--err">Столик <?= e($payFail) ?> оплатити не можна: не всі замовлення видані.</div>
+    <?php endif; ?>
     <?php foreach ($errors as $error): ?>
         <div class="alert alert--err"><?= e($error) ?></div>
     <?php endforeach; ?>
 
-    <h2>Нове замовлення</h2>
-    <form method="post" class="card">
+    <h2><?= $editId ? 'Редагування замовлення #' . e($editId) : 'Нове замовлення' ?></h2>
+    <form method="post" class="card" id="form">
+        <?php if ($editId): ?>
+            <input type="hidden" name="order_id" value="<?= e($editId) ?>">
+        <?php endif; ?>
         <label class="field">
             <span>Номер столика</span>
             <input type="number" name="table_number" min="1" max="<?= MAX_TABLE ?>" value="<?= e($table) ?>" required>
         </label>
+        <div id="bill-warning" class="alert alert--warn" style="display:none"></div>
         <?php foreach ($menu as $item): ?>
             <label class="row">
                 <span><?= e($item['name']) ?></span>
@@ -162,8 +282,36 @@ $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
                        value="<?= e($quantities[$item['id']] ?? 0) ?>">
             </label>
         <?php endforeach; ?>
-        <button type="submit">Створити замовлення</button>
+        <button type="submit"><?= $editId ? 'Зберегти зміни' : 'Створити замовлення' ?></button>
+        <?php if ($editId): ?>
+            <a class="link" href="index.php">Відмінити</a>
+        <?php endif; ?>
     </form>
+
+    <h2>Відкриті рахунки</h2>
+    <?php if (!$bills): ?>
+        <div class="card muted">Відкритих рахунків немає.</div>
+    <?php else: ?>
+        <div class="bills">
+            <?php foreach ($bills as $b): ?>
+                <div class="card bill">
+                    <div>
+                        <b>Стіл <?= e($b['table_number']) ?></b><br>
+                        <span class="muted">Замовлень: <?= e($b['orders_count']) ?> · <?= e(number_format((float) $b['total'], 2, ',', ' ')) ?> грн</span>
+                    </div>
+                    <?php if ((int) $b['not_served'] === 0): ?>
+                        <form method="post" onsubmit="return confirm('Оплатити рахунок столика <?= e($b['table_number']) ?>?')">
+                            <input type="hidden" name="action" value="pay_table">
+                            <input type="hidden" name="table_number" value="<?= e($b['table_number']) ?>">
+                            <button type="submit" class="btn-small">Оплатити</button>
+                        </form>
+                    <?php else: ?>
+                        <span class="muted">Є невидані</span>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
 
     <h2>Замовлення</h2>
     <?php if (!$orders): ?>
@@ -172,7 +320,7 @@ $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
         <div class="card table-wrap">
             <table>
                 <thead>
-                    <tr><th>№</th><th>Столик</th><th>Склад</th><th>Статус</th><th>Сума</th><th>Створено</th></tr>
+                    <tr><th>№</th><th>Столик</th><th>Склад</th><th>Статус</th><th>Сума</th><th>Створено</th><th></th></tr>
                 </thead>
                 <tbody>
                 <?php foreach ($orders as $o): ?>
@@ -183,6 +331,27 @@ $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
                         <td><span class="badge badge--<?= e($o['status']) ?>"><?= e(STATUS_LABELS[$o['status']] ?? $o['status']) ?></span></td>
                         <td><?= e(number_format((float) $o['total'], 2, ',', ' ')) ?> грн</td>
                         <td class="muted"><?= e($o['created_at']) ?></td>
+                        <td class="actions">
+                            <?php if ($o['status'] !== 'paid'): ?>
+                                <?php if (isset(STATUS_FLOW[$o['status']])): ?>
+                                    <form method="post" style="display:inline">
+                                        <input type="hidden" name="action" value="advance">
+                                        <input type="hidden" name="order_id" value="<?= e($o['id']) ?>">
+                                        <button type="submit" class="btn-small">→ <?= e(STATUS_LABELS[STATUS_FLOW[$o['status']]]) ?></button>
+                                    </form>
+                                <?php endif; ?>
+                                <?php if ($o['status'] === 'new'): ?>
+                                    <a class="link" href="index.php?edit=<?= e($o['id']) ?>#form">Редагувати</a>
+                                <?php else: ?>
+                                    <a class="link" href="index.php?table=<?= e($o['table_number']) ?>#form">+ Дозамовлення</a>
+                                <?php endif; ?>
+                                <form method="post" style="display:inline" onsubmit="return confirm('Скасувати це замовлення?')">
+                                    <input type="hidden" name="action" value="cancel">
+                                    <input type="hidden" name="order_id" value="<?= e($o['id']) ?>">
+                                    <button type="submit" class="btn-small btn-danger">Скасувати</button>
+                                </form>
+                            <?php endif; ?>
+                        </td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
@@ -190,5 +359,23 @@ $createdId = isset($_GET['created']) ? (int) $_GET['created'] : null;
         </div>
     <?php endif; ?>
 </div>
+<script>
+    const openBills = <?= json_encode($billMap) ?>;
+    const editing = <?= $editId ? 'true' : 'false' ?>;
+    const tableInput = document.querySelector('input[name=table_number]');
+    const warning = document.getElementById('bill-warning');
+    function checkBill() {
+        const total = openBills[tableInput.value];
+        if (!editing && total !== undefined) {
+            warning.textContent = 'За столиком ' + tableInput.value + ' є відкритий рахунок на ' +
+                total.toFixed(2).replace('.', ',') + ' грн. Нове замовлення додасться до нього.';
+            warning.style.display = 'block';
+        } else {
+            warning.style.display = 'none';
+        }
+    }
+    tableInput.addEventListener('input', checkBill);
+    checkBill();
+</script>
 </body>
 </html>
