@@ -152,16 +152,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$orders = $pdo->query("
+$fDate = $_GET['f_date'] ?? '';
+$fStatus = $_GET['f_status'] ?? '';
+$fTable = (int) ($_GET['f_table'] ?? 0);
+
+$dateObj = DateTime::createFromFormat('Y-m-d', $fDate);
+if (!$dateObj || $dateObj->format('Y-m-d') !== $fDate) {
+    $fDate = '';
+}
+if (!isset(STATUS_LABELS[$fStatus])) {
+    $fStatus = '';
+}
+if ($fTable < 1 || $fTable > MAX_TABLE) {
+    $fTable = 0;
+}
+
+$where = [];
+$params = [];
+if ($fDate !== '') {
+    $where[] = 'DATE(o.created_at) = ?';
+    $params[] = $fDate;
+}
+if ($fStatus !== '') {
+    $where[] = 'o.status = ?';
+    $params[] = $fStatus;
+}
+if ($fTable > 0) {
+    $where[] = 'o.table_number = ?';
+    $params[] = $fTable;
+}
+$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+$filtered = $where !== [];
+
+$ordersStmt = $pdo->prepare("
     SELECT o.id, o.table_number, o.status, o.created_at,
            COALESCE(SUM(oi.quantity * oi.price), 0) AS total,
            GROUP_CONCAT(CONCAT(m.name, ' × ', oi.quantity) SEPARATOR ', ') AS items
     FROM orders o
     LEFT JOIN order_items oi ON oi.order_id = o.id
     LEFT JOIN menu_items m ON m.id = oi.menu_item_id
+    {$whereSql}
     GROUP BY o.id
     ORDER BY o.id DESC
-")->fetchAll();
+");
+$ordersStmt->execute($params);
+$orders = $ordersStmt->fetchAll();
 
 $bills = $pdo->query("
     SELECT o.table_number,
@@ -234,6 +269,11 @@ $cancelled = isset($_GET['cancelled']) ? (int) $_GET['cancelled'] : null;
         td.actions { white-space: nowrap; }
         .btn-small { padding: 4px 10px; font-size: .8rem; margin-top: 0; }
         .btn-danger { background: var(--danger); }
+        input[type=date], select { background: var(--bg); color: var(--text); border: 1px solid var(--border);
+                                   border-radius: 8px; padding: 9px 12px; font-size: 1rem; }
+        .filters { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 16px; }
+        .filters label.field { margin-bottom: 0; }
+        .filters button { margin-top: 0; }
         .alert--warn { background: #2e2410; border-color: #6b5320; color: var(--accent); }
         .bills { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
         .bill { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px; }
@@ -314,8 +354,31 @@ $cancelled = isset($_GET['cancelled']) ? (int) $_GET['cancelled'] : null;
     <?php endif; ?>
 
     <h2>Замовлення</h2>
+    <form method="get" class="card filters">
+        <label class="field">
+            <span>Дата</span>
+            <input type="date" name="f_date" value="<?= e($fDate) ?>">
+        </label>
+        <label class="field">
+            <span>Статус</span>
+            <select name="f_status">
+                <option value="">Усі</option>
+                <?php foreach (STATUS_LABELS as $key => $label): ?>
+                    <option value="<?= e($key) ?>"<?= $fStatus === $key ? ' selected' : '' ?>><?= e($label) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </label>
+        <label class="field">
+            <span>Столик</span>
+            <input type="number" name="f_table" min="1" max="<?= MAX_TABLE ?>" value="<?= $fTable ?: '' ?>">
+        </label>
+        <button type="submit">Знайти</button>
+        <?php if ($filtered): ?>
+            <a class="link" href="index.php">Скинути</a>
+        <?php endif; ?>
+    </form>
     <?php if (!$orders): ?>
-        <div class="card muted">Замовлень поки немає.</div>
+        <div class="card muted"><?= $filtered ? 'За цими умовами нічого не знайдено.' : 'Замовлень поки немає.' ?></div>
     <?php else: ?>
         <div class="card table-wrap">
             <table>
