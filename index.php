@@ -7,6 +7,9 @@ use App\Domain\OrderStatus;
 use App\Service\OrderService;
 
 $service = orderService();
+$auth = authService();
+$isAdmin = $auth->isAdmin();
+$adminName = $auth->username();
 $errors = [];
 $table = max(1, min(OrderService::MAX_TABLE, (int) ($_GET['table'] ?? 1)));
 $quantities = [];

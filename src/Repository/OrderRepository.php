@@ -138,6 +138,35 @@ class OrderRepository
         return $stmt->fetchAll();
     }
 
+    public function dishRanking(string $from = '', string $to = ''): array
+    {
+        $where = [];
+        $params = [];
+        if ($from !== '') {
+            $where[] = 'DATE(o.created_at) >= ?';
+            $params[] = $from;
+        }
+        if ($to !== '') {
+            $where[] = 'DATE(o.created_at) <= ?';
+            $params[] = $to;
+        }
+        $whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+
+        $stmt = $this->pdo->prepare("
+            SELECT m.id, m.name,
+                   SUM(oi.quantity) AS portions,
+                   SUM(oi.quantity * oi.price) AS revenue
+            FROM order_items oi
+            JOIN orders o ON o.id = oi.order_id
+            JOIN menu_items m ON m.id = oi.menu_item_id
+            {$whereSql}
+            GROUP BY m.id, m.name
+            ORDER BY portions DESC, revenue DESC, m.name ASC
+        ");
+        $stmt->execute($params);
+        return $stmt->fetchAll();
+    }
+
     public function openBills(): array
     {
         return $this->pdo->query("

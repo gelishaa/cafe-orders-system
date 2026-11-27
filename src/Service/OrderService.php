@@ -13,6 +13,7 @@ class OrderService
 {
     public const MAX_TABLE = 20;
     public const MAX_QUANTITY = 20;
+    public const RANKING_LIMIT = 10;
 
     public function __construct(
         private MenuRepository $menu,
@@ -113,6 +114,52 @@ class OrderService
     public function getOpenBills(): array
     {
         return $this->orders->openBills();
+    }
+
+    public function normalizePeriod(array $input): array
+    {
+        $from = $this->validDate($input['from'] ?? null);
+        $to = $this->validDate($input['to'] ?? null);
+        if ($from !== '' && $to !== '' && $from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+        return ['from' => $from, 'to' => $to];
+    }
+    
+    public function getDishRanking(array $period): array
+    {
+        $rows = $this->orders->dishRanking($period['from'] ?? '', $period['to'] ?? '');
+        $rows = array_slice($rows, 0, self::RANKING_LIMIT);
+
+        $ranking = [];
+        $place = 0;
+        $prevPortions = null;
+        $prevRevenue = null;
+        foreach ($rows as $index => $row) {
+            $portions = (int) $row['portions'];
+            $revenue = round((float) $row['revenue'], 2);
+            if ($portions !== $prevPortions || $revenue !== $prevRevenue) {
+                $place = $index + 1;
+            }
+            $ranking[] = [
+                'place' => $place,
+                'name' => (string) $row['name'],
+                'portions' => $portions,
+                'revenue' => $revenue,
+            ];
+            $prevPortions = $portions;
+            $prevRevenue = $revenue;
+        }
+        return $ranking;
+    }
+
+    private function validDate(mixed $value): string
+    {
+        if (!is_string($value)) {
+            return '';
+        }
+        $date = DateTime::createFromFormat('Y-m-d', $value);
+        return ($date && $date->format('Y-m-d') === $value) ? $value : '';
     }
 
     private function buildLines(int $tableNumber, array $quantities): array

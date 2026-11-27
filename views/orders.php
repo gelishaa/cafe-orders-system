@@ -1,65 +1,5 @@
-<!DOCTYPE html>
-<html lang="uk">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
-    <title>Cafe Orders</title>
-    <style>
-        :root {
-            color-scheme: dark;
-            --bg: #0f1115; --surface: #181b22; --surface-2: #1f232c; --border: #2a303c;
-            --text: #e6e8ee; --muted: #9aa3b2; --accent: #e0a458; --danger: #f0716f; --success: #5fd0a0;
-        }
-        * { box-sizing: border-box; }
-        body { margin: 0; background: var(--bg); color: var(--text);
-               font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; line-height: 1.5; }
-        .container { max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; }
-        h1 { font-size: 1.7rem; margin: 0 0 20px; }
-        h2 { font-size: 1.2rem; margin: 32px 0 12px; }
-        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-        .muted { color: var(--muted); }
-        .alert { padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; border: 1px solid; }
-        .alert--ok  { background: #10281f; border-color: #1f5a41; color: var(--success); }
-        .alert--err { background: #2d1717; border-color: #6b2b2b; color: var(--danger); }
-        label.field { display: flex; flex-direction: column; gap: 6px; max-width: 220px; margin-bottom: 16px; }
-        input[type=number] { background: var(--bg); color: var(--text); border: 1px solid var(--border);
-                             border-radius: 8px; padding: 9px 12px; font-size: 1rem; width: 100%; }
-        input[type=number]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-        .row { display: grid; grid-template-columns: 1fr auto 90px; gap: 16px; align-items: center;
-               padding: 8px 12px; margin-bottom: 8px; background: var(--surface-2);
-               border: 1px solid var(--border); border-radius: 8px; }
-        button { background: var(--accent); color: #1a1305; border: 0; border-radius: 8px;
-                 padding: 10px 18px; font-size: 0.95rem; font-weight: 600; cursor: pointer; margin-top: 12px; }
-        button:hover { filter: brightness(1.08); }
-        .table-wrap { padding: 0; overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
-        th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: var(--surface-2); }
-        tbody tr:last-child td { border-bottom: 0; }
-        .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 600; }
-        .badge--new { background: #1d2a44; color: #7fb0ff; }
-        .badge--preparing { background: #3a2c12; color: var(--accent); }
-        .badge--ready { background: #12372a; color: var(--success); }
-        .badge--served { background: #2a2540; color: #b9a6ff; }
-        .badge--paid { background: #262b35; color: var(--muted); }
-        .link { color: var(--accent); margin-right: 8px; font-size: .9rem; }
-        td.actions { white-space: nowrap; }
-        .btn-small { padding: 4px 10px; font-size: .8rem; margin-top: 0; }
-        .btn-danger { background: var(--danger); }
-        input[type=date], select { background: var(--bg); color: var(--text); border: 1px solid var(--border);
-                                   border-radius: 8px; padding: 9px 12px; font-size: 1rem; }
-        .filters { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 16px; }
-        .filters label.field { margin-bottom: 0; }
-        .filters button { margin-top: 0; }
-        .alert--warn { background: #2e2410; border-color: #6b5320; color: var(--accent); }
-        .bills { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-        .bill { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px; }
-    </style>
-</head>
-<body>
-<div class="container">
-    <h1>☕ Cafe Orders</h1>
+<?php $pageTitle = 'Замовлення'; require __DIR__ . '/partials/head.php'; ?>
+    <h1>Замовлення</h1>
 
     <?php if ($createdId): ?>
         <div class="alert alert--ok">Замовлення №<?= e($createdId) ?> успішно створено.</div>
@@ -199,7 +139,6 @@
             </table>
         </div>
     <?php endif; ?>
-</div>
 <script>
     const openBills = <?= json_encode($billMap) ?>;
     const editing = <?= $editId ? 'true' : 'false' ?>;
@@ -218,5 +157,4 @@
     tableInput.addEventListener('input', checkBill);
     checkBill();
 </script>
-</body>
-</html>
+<?php require __DIR__ . '/partials/foot.php'; ?>
